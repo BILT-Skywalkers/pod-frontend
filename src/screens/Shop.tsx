@@ -1,0 +1,216 @@
+/* 1 Shop (Home tab) */
+import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { ChevronRight, Search } from "../components/Icon.tsx";
+import { PodLogo, PodLogoOnDark } from "../components/PodLogo.tsx";
+import { Photo, tint } from "../components/Product.tsx";
+import { PromptBar } from "../components/PromptBar.tsx";
+import { Loading, Notice } from "../components/Status.tsx";
+import { Screen, TabBar } from "../components/ui.tsx";
+import { api, type Cart, type Home, type Product } from "../lib/api.ts";
+import { usd } from "../lib/format.ts";
+import { useApi } from "../lib/useApi.ts";
+
+const CATEGORY_PHOTO: Record<string, string> = {
+  produce: "strawberries",
+  dairy: "whole-milk",
+  bakery: "sourdough-loaf",
+  household: "paper-towels",
+  pantry: "penne",
+  drinks: "orange-juice",
+  snacks: "potato-chips",
+  frozen: "cheese-pizza",
+};
+
+export function Shop() {
+  const { data: home, setData, error, load } = useApi<Home>("/home", 15_000);
+  const [q, setQ] = useState("");
+  const [category, setCategory] = useState<string | null>(null);
+  const [all, setAll] = useState(false);
+  const [results, setResults] = useState<Product[] | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const searching = q.trim() !== "" || category !== null || all;
+
+  useEffect(() => {
+    if (!searching) return setResults(null);
+    let current = true;
+    const t = setTimeout(() => {
+      api<{ products: Product[] }>(`/search?q=${encodeURIComponent(q)}${category ? `&category=${category}` : ""}`).then(
+        (r) => {
+          if (!current) return;
+          setResults(r.products);
+          setProblem(null);
+        },
+        (e: Error) => current && setProblem(e.message),
+      );
+    }, 150);
+    return () => {
+      current = false;
+      clearTimeout(t);
+    };
+  }, [q, category, searching]);
+
+  if (!home)
+    return (
+      <Screen label="Shop" overlay={<TabBar />}>
+        <Loading error={error} retry={load} />
+      </Screen>
+    );
+
+  const add = (p: Product) =>
+    api<Cart>("/cart/items", "POST", { product_id: p.product_id }).then(
+      (c) => {
+        setProblem(null);
+        setData(
+          (h) =>
+            h && {
+              ...h,
+              cart: {
+                count: c.count,
+                subtotal_cents: c.alone.subtotal_cents,
+                qty: Object.fromEntries(c.lines.map((l) => [l.product_id, l.qty])),
+              },
+            },
+        );
+      },
+      (e: Error) => setProblem(e.message),
+    );
+  const item = (p: Product) => {
+    const n = home.cart.qty[p.product_id] ?? 0;
+    return (
+      <div key={p.product_id} className="again-item">
+        <div className="again-item__tile" style={{ background: tint(p.category) }}>
+          <img src={`/products/${p.product_id}.webp`} alt="" loading="lazy" />
+          <button
+            type="button"
+            className="again-item__add"
+            aria-label={n > 0 ? `${p.name}, ${n} in cart. Add one more` : `Add ${p.name}`}
+            onClick={() => void add(p)}
+          >
+            {n > 0 ? n : "+"}
+          </button>
+        </div>
+        <div className="again-item__price">{usd(p.price_cents)}</div>
+        <div className="again-item__name">{p.name}</div>
+        <div className="sub again-item__size">{p.size}</div>
+      </div>
+    );
+  };
+  const heading = q.trim()
+    ? "Results"
+    : category
+      ? home.categories.find((c) => c.slug === category)?.label
+      : all
+        ? "All groceries"
+        : "Buy it again";
+
+  return (
+    <Screen
+      label="Shop"
+      className="shop"
+      overlay={
+        <>
+          {home.cart.count > 0 && (
+            <Link to="/cart" className="view-cart on-dark">
+              <span className="view-cart__count">{home.cart.count}</span>
+              <span className="view-cart__label">View cart</span>
+              <span className="view-cart__price">{usd(home.cart.subtotal_cents)}</span>
+            </Link>
+          )}
+          <TabBar />
+        </>
+      }
+    >
+      <div className="shop__head">
+        <PodLogo width={34} height={36} />
+        <div className="deliver-to" style={{ cursor: "default" }}>
+          <span className="sub" style={{ fontSize: 12 }}>
+            Deliver to
+          </span>
+          <span className="deliver-to__address">
+            {home.building}, {home.unit}
+          </span>
+        </div>
+      </div>
+
+      <label className="search">
+        <Search />
+        <input
+          type="search"
+          placeholder="Search groceries"
+          aria-label="Search groceries"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
+      </label>
+      <PromptBar onDone={() => void load()} />
+      {problem && (
+        <div style={{ padding: "12px 16px 0" }}>
+          <Notice>{problem}</Notice>
+        </div>
+      )}
+
+      {!searching && (
+        <div className="shop__promos">
+          <Link to={home.cart.count ? "/cart/whole" : "/cart"} className="promo-dark on-dark">
+            <PodLogoOnDark width={30} height={32} />
+            <span className="promo-dark__title">
+              {home.open_carts} {home.open_carts === 1 ? "cart" : "carts"} open in your building
+            </span>
+            <span className="promo-dark__sub">Join one at checkout</span>
+          </Link>
+          <Link to="/savings" className="promo-savings">
+            <span className="promo-savings__top">
+              <span className="sub" style={{ fontSize: 12 }}>
+                Saved in {home.saved.month}
+              </span>
+              <ChevronRight />
+            </span>
+            <span className="promo-savings__amount">{usd(home.saved.cents)}</span>
+            <span className="sub" style={{ fontSize: 12 }}>
+              {home.saved.carts} shared carts
+            </span>
+          </Link>
+        </div>
+      )}
+
+      <div className="categories" role="group" aria-label="Categories">
+        {home.categories.map((c) => (
+          <button
+            key={c.slug}
+            type="button"
+            className={`category ${category === c.slug ? "is-active" : ""}`}
+            aria-pressed={category === c.slug}
+            onClick={() => setCategory(category === c.slug ? null : c.slug)}
+          >
+            <Photo id={CATEGORY_PHOTO[c.slug]!} category={c.slug} box={60} />
+            {c.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="shop__section-head">
+        <span className="t2">{heading}</span>
+        <button
+          type="button"
+          className="shop__see-all"
+          onClick={() => {
+            setAll(!searching);
+            setCategory(null);
+            setQ("");
+          }}
+        >
+          {searching ? "Clear" : "See all"}
+        </button>
+      </div>
+      {searching ? (
+        <div className="shop__grid" aria-live="polite">
+          {results?.map(item)}
+          {results?.length === 0 && <div className="sub again-empty">Nothing matches. Try a simpler word.</div>}
+        </div>
+      ) : (
+        <div className="again-row">{home.buy_again.map(item)}</div>
+      )}
+    </Screen>
+  );
+}
